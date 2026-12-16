@@ -1,4 +1,4 @@
-/* Общий скрипт всех страниц: подсветка сегодняшнего дня, форма записи, копирование телефона. */
+/* Общий скрипт всех страниц: подсветка сегодняшнего дня, копирование телефона. */
 (function () {
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -15,53 +15,82 @@
     if (b) b.hidden = false;
   });
 
-  // Видео без автозапуска для тех, кто отключил анимацию
-  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    $$('video[autoplay]').forEach(function (v) { v.removeAttribute('autoplay'); v.pause(); });
+  // Загружаем ролик только при прокрутке до персональных тренировок.
+  const clip = document.querySelector('.personal-photo');
+  if (clip && 'IntersectionObserver' in window &&
+      !matchMedia('(prefers-reduced-motion: reduce)').matches && !navigator.connection?.saveData) {
+    let autoPlay = true;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.intersectionRatio < 0.25) {
+        clip.pause();
+      } else if (autoPlay) {
+        clip.play().catch(() => { autoPlay = false; });
+      }
+    }, { threshold: 0.25 });
+    clip.addEventListener('pause', () => {
+      const bounds = clip.getBoundingClientRect();
+      const visible = Math.min(innerHeight, bounds.bottom) - Math.max(0, bounds.top);
+      if (visible >= bounds.height / 4) autoPlay = false;
+    });
+    observer.observe(clip);
   }
 
-  // Копирование номера
-  $$('[data-copy]').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var text = btn.getAttribute('data-copy');
-      var label = btn.textContent;
-      var done = function () { btn.textContent = 'Номер скопирован'; setTimeout(function () { btn.textContent = label; }, 2000); };
-      try { navigator.clipboard.writeText(text).then(done, function () {}); } catch (e) {}
+  document.querySelectorAll('[data-copy]').forEach(button => {
+    const label = button.textContent;
+    let reset;
+    button.addEventListener('click', async () => {
+      clearTimeout(reset);
+      try {
+        await navigator.clipboard.writeText(button.dataset.copy);
+        button.textContent = 'Номер скопирован';
+      } catch {
+        const number = button.parentElement.querySelector('a[href^="tel:"]');
+        const range = document.createRange();
+        range.selectNodeContents(number);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        button.textContent = 'Скопируйте выделенный номер';
+      }
+      reset = setTimeout(() => { button.textContent = label; }, 3000);
     });
   });
+})();
 
-  // Форма записи
-  var form = $('#signup-form');
-  if (!form) return;
-  var phone = $('#f-phone', form);
-  phone.addEventListener('input', function () {
-    var d = phone.value.replace(/\D/g, '');
-    if (!d) { phone.value = ''; return; }
-    if (d.charAt(0) === '8') d = '7' + d.slice(1);
-    if (d.charAt(0) !== '7') d = '7' + d;
-    d = d.slice(0, 11);
-    var p = [d.slice(1, 4), d.slice(4, 7), d.slice(7, 9), d.slice(9, 11)];
-    phone.value = '+7' + (p[0] ? ' (' + p[0] : '') + (p[0].length === 3 ? ')' : '') + (p[1] ? ' ' + p[1] : '') + (p[2] ? '-' + p[2] : '') + (p[3] ? '-' + p[3] : '');
-  });
+(() => {
+  const notice = document.querySelector("[data-cookie-notice]");
+  if (!notice) return;
 
-  form.addEventListener('submit', function (e) {
-    e.preventDefault();
-    var err = $('#f-err', form);
-    var name = $('#f-name', form).value.trim();
-    var digits = phone.value.replace(/\D/g, '');
-    var who = $('input[name="who"]:checked', form);
-    var fail = function (msg, el) { err.textContent = msg; err.hidden = false; el.focus(); };
-    if (!name) return fail('Напишите, как к вам обращаться.', $('#f-name', form));
-    if (digits.length !== 11) return fail('Проверьте номер: нужно 10 цифр после +7.', phone);
-    if (!who) return fail('Выберите, кто будет заниматься.', $('input[name="who"]', form));
-    err.hidden = true;
-    var hall = $('#f-hall', form);
-    var exp = $('input[name="exp"]:checked', form);
-    // На опубликованном сайте здесь заявка уходит тренеру в Telegram (бот) — подключается при размещении.
-    $('#f-summary').textContent = name + ', ' + phone.value + '. Зал: ' + hall.options[hall.selectedIndex].text +
-      '. Кто занимается: ' + who.value + (exp ? '. Опыт: ' + exp.value : '') + '.';
-    $('#f-body').hidden = true;
-    $('#f-done').hidden = false;
+  const bottom = notice.closest(".site-bottom");
+  const mobileBar = bottom.querySelector(".mobile-bar");
+  function reserveSpace() {
+    const fixed = getComputedStyle(bottom).position === "fixed" ? bottom : mobileBar;
+    document.documentElement.style.setProperty("--bottom-height", fixed.offsetHeight + "px");
+  }
+  if ("ResizeObserver" in window) {
+    const observer = new ResizeObserver(reserveSpace);
+    observer.observe(bottom);
+    observer.observe(mobileBar);
+  }
+  window.addEventListener("resize", reserveSpace);
+  reserveSpace();
+
+  const dismissalKey = "gb-cookie-notice-dismissed";
+  try {
+    if (sessionStorage.getItem(dismissalKey) === "1") return;
+  } catch {
+    // The notice still works when browser storage is unavailable.
+  }
+
+  notice.querySelector("[data-dismiss-cookie-notice]").addEventListener("click", () => {
+    notice.hidden = true;
+    reserveSpace();
+    try {
+      sessionStorage.setItem(dismissalKey, "1");
+    } catch {
+      // Closing the notice does not depend on browser storage.
+    }
   });
-  $('#f-again').addEventListener('click', function () { $('#f-body').hidden = false; $('#f-done').hidden = true; });
+  notice.hidden = false;
+  reserveSpace();
 })();
